@@ -1,0 +1,75 @@
+import { renderLayout } from './ui/layout'
+import { route, startRouter } from './router'
+import { renderLogPage } from './pages/log'
+import { renderReportPage } from './pages/report'
+import { renderSettingsPage } from './pages/settings'
+import { loadSettings, onSettingsChange, type Settings } from './store/settings'
+import { startReminderLoop, stopReminderLoop } from './notify/reminders'
+import { getAppStatus, onAppStatusChange } from './pwa'
+
+type Page = {
+  html: string
+  bind?: () => void
+}
+
+export function mountApp(root: HTMLElement) {
+  const state = { settings: undefined as undefined | Settings }
+
+  function applySettingsToDom(s: Settings) {
+    document.documentElement.style.setProperty('--ui-font-scale', String(s.textSizeScale))
+  }
+
+  function applyStatusChip() {
+    const status = getAppStatus()
+    const el = document.getElementById('app-status')
+    if (!el) return
+    el.className = `status-pill status-${status}`
+    el.textContent = status === 'offline' ? 'Offline mode' : status === 'updating' ? 'Updating' : 'Up to date'
+  }
+
+  function reRender() {
+    const currentRoute = route()
+    const page: Page =
+      currentRoute.name === 'report'
+        ? renderReportPage()
+        : currentRoute.name === 'settings'
+          ? renderSettingsPage()
+          : renderLogPage()
+
+    root.innerHTML = renderLayout(currentRoute.name, page.html, getAppStatus())
+
+    // Page hooks
+    document.querySelectorAll('[data-nav]').forEach((el) => {
+      el.addEventListener('click', (e) => {
+        e.preventDefault()
+        const name = (el as HTMLElement).getAttribute('data-nav')!
+        location.hash = `#/${name}`
+      })
+    })
+
+    page.bind?.()
+    applyStatusChip()
+  }
+
+  loadSettings().then((s) => {
+    state.settings = s
+    applySettingsToDom(s)
+    if (s.remindersEnabled) startReminderLoop()
+    reRender()
+  })
+
+  onSettingsChange((s) => {
+    state.settings = s
+    applySettingsToDom(s)
+    if (s.remindersEnabled) startReminderLoop()
+    else stopReminderLoop()
+    reRender()
+  })
+
+  onAppStatusChange(() => {
+    applyStatusChip()
+  })
+
+  startRouter(reRender)
+}
+
