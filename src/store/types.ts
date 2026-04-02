@@ -27,5 +27,7 @@ export type LogEntry = IngestionEntry | VoidEntry
 export type DailyMeta = {
   padsUsed: number | null
   comments: string
+  /** ISO timestamp when a PDF was generated, shared, or end-of-day auto-saved. */
+  reportExportedAt: string | null
 }
 

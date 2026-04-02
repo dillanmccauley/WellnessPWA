@@ -1,5 +1,9 @@
 import { loadSettings, saveSettings } from '../store/settings'
 import { showReminderNotification } from '../notify/reminders'
+import {
+  blockingMessageBeforeNotifyRequest,
+  messageForPermission,
+} from '../notify/permission'
 
 export function renderSettingsPage(): { html: string; bind: () => void } {
   const html = `
@@ -33,7 +37,7 @@ export function renderSettingsPage(): { html: string; bind: () => void } {
         <button class="btn btn-primary" type="button" id="btn-notify">Allow notifications</button>
         <button class="btn" type="button" id="btn-test-notify">Dev: Send notification now</button>
         <div class="hint" id="notify-hint">
-          On iPhone, notifications require adding the app to the Home Screen first (Share → Add to Home Screen). Reminders work best while the app is open.
+          On iPhone (iOS 16.4+): add to Home Screen, then open only from that icon — not from Safari. The site must use https (not a plain http dev URL). Reminders work best while the app is open.
         </div>
 
         <div class="divider"></div>
@@ -77,18 +81,22 @@ export function renderSettingsPage(): { html: string; bind: () => void } {
     })
 
     document.getElementById('btn-notify')?.addEventListener('click', async () => {
-      if (!('Notification' in window)) {
-        status.textContent = 'Notifications are not supported on this device.'
+      const block = blockingMessageBeforeNotifyRequest()
+      if (block) {
+        status.textContent = block
+        setTimeout(() => (status.textContent = ''), 8000)
         return
       }
       const perm = await Notification.requestPermission()
-      status.textContent = perm === 'granted' ? 'Notifications allowed.' : 'Notifications not allowed.'
-      setTimeout(() => (status.textContent = ''), 2000)
+      status.textContent = messageForPermission(perm)
+      setTimeout(() => (status.textContent = ''), perm === 'granted' ? 2500 : 8000)
     })
 
     document.getElementById('btn-test-notify')?.addEventListener('click', async () => {
-      if (!('Notification' in window)) {
-        status.textContent = 'Notifications are not supported on this device.'
+      const block = blockingMessageBeforeNotifyRequest()
+      if (block) {
+        status.textContent = block
+        setTimeout(() => (status.textContent = ''), 8000)
         return
       }
       if (Notification.permission !== 'granted') {

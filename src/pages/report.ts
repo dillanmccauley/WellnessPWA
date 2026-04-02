@@ -1,4 +1,9 @@
 import { loadDay, updateMeta } from '../store/logs'
+import {
+  getArchivedReportPdf,
+  listRecoverableArchivedDates,
+  removeArchivedReportPdf,
+} from '../store/reportArchive'
 import { todayKey } from '../store/utils'
 import { createDailyPdf } from '../pdf/dailyReport'
 import { loadSettings } from '../store/settings'
@@ -36,6 +41,12 @@ export function renderReportPage(): { html: string; bind: () => void } {
       </form>
     </section>
 
+    <section class="card hidden" id="autosave-archive-card">
+      <h2 class="h2">Auto-saved PDFs</h2>
+      <p class="muted">Saved automatically after a day ended if no report was downloaded yet. Download a copy here if your device blocked the file.</p>
+      <div id="autosave-archive-list" class="list"></div>
+    </section>
+
     <section class="card">
       <h2 class="h2">PDF</h2>
       <div class="grid2">
@@ -54,6 +65,50 @@ export function renderReportPage(): { html: string; bind: () => void } {
     const status = document.getElementById('pdf-status')!
     const metaForm = document.getElementById('meta-form') as HTMLFormElement | null
 
+    const hydrateArchiveList = async () => {
+      const card = document.getElementById('autosave-archive-card')
+      const list = document.getElementById('autosave-archive-list')
+      if (!card || !list) return
+      const dates = await listRecoverableArchivedDates()
+      if (dates.length === 0) {
+        card.classList.add('hidden')
+        list.innerHTML = ''
+        return
+      }
+      card.classList.remove('hidden')
+      list.innerHTML = dates
+        .map(
+          (dk) => `
+        <div class="row">
+          <div class="row-main"><div class="row-title">${escapeHtml(dk)}</div></div>
+          <button class="btn btn-primary" type="button" data-arch-dl="${escapeHtml(dk)}">Download</button>
+        </div>`,
+        )
+        .join('')
+      list.querySelectorAll<HTMLButtonElement>('[data-arch-dl]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const dk = btn.getAttribute('data-arch-dl')
+          if (!dk) return
+          const buf = await getArchivedReportPdf(dk)
+          if (!buf) {
+            status.textContent = 'That file is no longer available.'
+            return
+          }
+          const blob = new Blob([buf], { type: 'application/pdf' })
+          const url = URL.createObjectURL(blob)
+          const a = document.createElement('a')
+          a.href = url
+          a.download = `Void-Log-${dk}.pdf`
+          a.click()
+          URL.revokeObjectURL(url)
+          await removeArchivedReportPdf(dk)
+          status.textContent = 'Downloaded archived PDF.'
+          setTimeout(() => (status.textContent = ''), 2500)
+          await hydrateArchiveList()
+        })
+      })
+    }
+
     const hydrate = async () => {
       const day = await loadDay()
       const countEl = document.getElementById('r-count')!
@@ -62,6 +117,7 @@ export function renderReportPage(): { html: string; bind: () => void } {
       const commentsInput = metaForm?.elements.namedItem('comments') as HTMLTextAreaElement | null
       if (padsInput) padsInput.value = day.meta.padsUsed == null ? '' : String(day.meta.padsUsed)
       if (commentsInput) commentsInput.value = day.meta.comments || ''
+      await hydrateArchiveList()
     }
 
     hydrate().catch(() => {
@@ -101,6 +157,7 @@ export function renderReportPage(): { html: string; bind: () => void } {
         a.download = filename
         a.click()
         URL.revokeObjectURL(url)
+        await updateMeta({ reportExportedAt: new Date().toISOString() })
         status.textContent = 'Downloaded.'
       } catch (err) {
         status.textContent = `Could not generate PDF: ${escapeHtml(String(err))}`
@@ -121,6 +178,7 @@ export function renderReportPage(): { html: string; bind: () => void } {
             text: 'Daily void tracking report (PDF).',
             files: [file],
           })
+          await updateMeta({ reportExportedAt: new Date().toISOString() })
           status.textContent = 'Shared.'
           return
         }
@@ -137,6 +195,7 @@ export function renderReportPage(): { html: string; bind: () => void } {
         const subject = encodeURIComponent(`Void log report ${todayKey()}`)
         const body = encodeURIComponent(`Attached is the void tracking report PDF for ${todayKey()}.\n\n(If no attachment: please attach the downloaded PDF named ${filename}.)`)
         location.href = `mailto:?subject=${subject}&body=${body}`
+        await updateMeta({ reportExportedAt: new Date().toISOString() })
         status.textContent = 'Downloaded (attach it to your email).'
       } catch (err) {
         status.textContent = `Could not share: ${escapeHtml(String(err))}`

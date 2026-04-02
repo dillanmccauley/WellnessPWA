@@ -6,6 +6,7 @@ import { renderSettingsPage } from './pages/settings'
 import { loadSettings, onSettingsChange, type Settings } from './store/settings'
 import { startReminderLoop, stopReminderLoop } from './notify/reminders'
 import { getAppStatus, onAppStatusChange } from './pwa'
+import { runEndOfDayReportAutosave } from './store/reportAutosave'
 
 type Page = {
   html: string
@@ -55,7 +56,14 @@ export function mountApp(root: HTMLElement) {
     state.settings = s
     applySettingsToDom(s)
     if (s.remindersEnabled) startReminderLoop()
+    runEndOfDayReportAutosave().catch(() => {})
     reRender()
+  })
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      runEndOfDayReportAutosave().catch(() => {})
+    }
   })
 
   onSettingsChange((s) => {

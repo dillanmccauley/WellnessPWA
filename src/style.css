@@ -224,9 +224,15 @@ textarea.input {
   border: 1px solid var(--border);
   border-radius: 14px;
   background: #fff;
+  align-items: center;
+}
+.row-main {
+  min-width: 0;
 }
 .row-title {
   font-weight: 900;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .row-sub {
   color: var(--muted);
@@ -236,6 +242,8 @@ textarea.input {
 .row-notes {
   margin-top: 6px;
   font-size: 0.95rem;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .kvs {

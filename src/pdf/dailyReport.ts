@@ -21,35 +21,54 @@ function hourLabel(hour: number) {
   return `${h}:00 ${suffix}`
 }
 
+type HourAccum = {
+  timeOfDay: string
+  intake: string
+  voidedSeconds: string
+  voidCount: number
+  leakageAnyYes: boolean
+  urgeAnyYes: boolean
+  activity: string
+}
+
 function toDayRows(entries: LogEntry[]) {
-  const rows = Array.from({ length: 24 }, (_, hour) => ({
+  const accums: HourAccum[] = Array.from({ length: 24 }, (_, hour) => ({
     timeOfDay: hourLabel(hour),
     intake: '',
     voidedSeconds: '',
-    leakage: '',
-    urge: '',
+    voidCount: 0,
+    leakageAnyYes: false,
+    urgeAnyYes: false,
     activity: '',
   }))
 
   const sorted = [...entries].sort((a, b) => a.at.localeCompare(b.at))
   for (const entry of sorted) {
     const hour = new Date(entry.at).getHours()
-    const row = rows[hour]
+    const row = accums[hour]
     if (entry.kind === 'ingestion') {
       const intakeText = `${fmtTime(entry.at)} ${entry.ingestionType}: ${entry.item}${entry.amount ? ` (${entry.amount})` : ''}`
-      row.intake = row.intake ? `${row.intake} | ${intakeText}` : intakeText
+      row.intake = row.intake ? `${row.intake} |\n${intakeText}` : intakeText
       continue
     }
 
     const seconds = entry.durationSeconds ?? (entry.durationMinutes ? entry.durationMinutes * 60 : 0)
     const voidText = `${fmtTime(entry.at)}${entry.amountVoided ? ` ${entry.amountVoided}` : ''}${seconds ? ` (${seconds}s)` : ''}`
     row.voidedSeconds = row.voidedSeconds ? `${row.voidedSeconds} | ${voidText}` : voidText
-    row.leakage = row.leakage ? `${row.leakage}, ${entry.leakageBetween ? 'Yes' : 'No'}` : entry.leakageBetween ? 'Yes' : 'No'
-    row.urge = row.urge ? `${row.urge}, ${entry.urgePresent ? 'Yes' : 'No'}` : entry.urgePresent ? 'Yes' : 'No'
+    row.voidCount += 1
+    if (entry.leakageBetween) row.leakageAnyYes = true
+    if (entry.urgePresent) row.urgeAnyYes = true
     if (entry.notes) row.activity = row.activity ? `${row.activity} | ${entry.notes}` : entry.notes
   }
 
-  return rows
+  return accums.map((r) => ({
+    timeOfDay: r.timeOfDay,
+    intake: r.intake,
+    voidedSeconds: r.voidedSeconds,
+    leakage: r.voidCount > 0 ? (r.leakageAnyYes ? 'Yes' : 'No') : '',
+    urge: r.voidCount > 0 ? (r.urgeAnyYes ? 'Yes' : 'No') : '',
+    activity: r.activity,
+  }))
 }
 
 export async function createDailyPdf(day: DayRecord, settings: Settings): Promise<ArrayBuffer> {
@@ -93,20 +112,42 @@ export async function createDailyPdf(day: DayRecord, settings: Settings): Promis
   }
 
   const headerHeight = 32
-  const rowHeight = 18
+  const lineHeightPt = 9
+  const cellPadTop = 6
+  const minRowHeight = 16
   const rows = toDayRows(day.entries)
+
+  doc.setFont('helvetica', 'normal')
+  doc.setFontSize(7)
+
+  const rowHeights: number[] = rows.map((row) => {
+    const values = [row.timeOfDay, row.intake, row.voidedSeconds, row.leakage, row.urge, row.activity]
+    let maxLines = 1
+    for (let colIdx = 0; colIdx < values.length; colIdx++) {
+      const text = values[colIdx]?.trim() ? values[colIdx] : ' '
+      const lines = doc.splitTextToSize(text, colWidths[colIdx] - 4)
+      maxLines = Math.max(maxLines, lines.length)
+    }
+    return Math.max(minRowHeight, cellPadTop + maxLines * lineHeightPt + 4)
+  })
+
+  const bodyHeight = rowHeights.reduce((a, h) => a + h, 0)
+  const tableHeight = headerHeight + bodyHeight
 
   doc.setFont('helvetica', 'bold')
   doc.setFontSize(8)
   doc.setDrawColor(50)
   doc.setLineWidth(0.7)
-  doc.rect(left, y, right - left, headerHeight + rows.length * rowHeight)
+  doc.rect(left, y, right - left, tableHeight)
   for (let i = 1; i < colStarts.length; i++) {
-    doc.line(colStarts[i], y, colStarts[i], y + headerHeight + rows.length * rowHeight)
+    doc.line(colStarts[i], y, colStarts[i], y + tableHeight)
   }
   doc.line(left, y + headerHeight, right, y + headerHeight)
-  for (let i = 1; i <= rows.length; i++) {
-    doc.line(left, y + headerHeight + i * rowHeight, right, y + headerHeight + i * rowHeight)
+
+  let rowTop = y + headerHeight
+  for (let i = 0; i < rows.length; i++) {
+    doc.line(left, rowTop + rowHeights[i], right, rowTop + rowHeights[i])
+    rowTop += rowHeights[i]
   }
 
   headers.forEach((text, i) => {
@@ -116,16 +157,23 @@ export async function createDailyPdf(day: DayRecord, settings: Settings): Promis
 
   doc.setFont('helvetica', 'normal')
   doc.setFontSize(7)
+
+  rowTop = y + headerHeight
   rows.forEach((row, idx) => {
-    const rowY = y + headerHeight + idx * rowHeight + 7
     const values = [row.timeOfDay, row.intake, row.voidedSeconds, row.leakage, row.urge, row.activity]
     values.forEach((value, colIdx) => {
-      const trimmed = value.length > 48 ? `${value.slice(0, 45)}...` : value
-      doc.text(trimmed, colStarts[colIdx] + 2, rowY, { maxWidth: colWidths[colIdx] - 4 })
+      const text = value?.trim() ? value : ' '
+      const lines = doc.splitTextToSize(text, colWidths[colIdx] - 4)
+      let cy = rowTop + cellPadTop + lineHeightPt * 0.85
+      for (const line of lines) {
+        doc.text(line, colStarts[colIdx] + 2, cy)
+        cy += lineHeightPt
+      }
     })
+    rowTop += rowHeights[idx]
   })
 
-  const footerY = y + headerHeight + rows.length * rowHeight + 26
+  const footerY = y + tableHeight + 26
   doc.setFont('helvetica', 'normal')
   doc.setFontSize(10)
   doc.text('Comments', left, footerY)
@@ -142,4 +190,3 @@ export async function createDailyPdf(day: DayRecord, settings: Settings): Promis
 
   return doc.output('arraybuffer') as ArrayBuffer
 }
-

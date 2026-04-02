@@ -1,8 +1,13 @@
 import { defineConfig } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
+import mkcert from 'vite-plugin-mkcert'
 
 export default defineConfig({
-  plugins: [
+  server:{
+    host:'0.0.0.0'
+  },
+  plugins: [ 
+    mkcert(), 
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.svg', 'icon-192.svg', 'icon-512.svg'],

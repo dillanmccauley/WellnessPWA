@@ -15,11 +15,20 @@ function dayStorageKey(dateKey: string) {
 export async function loadDay(dateKey = todayKey()): Promise<DayRecord> {
   const key = dayStorageKey(dateKey)
   const existing = await db.getItem<DayRecord>(key)
-  if (existing) return existing
+  if (existing) {
+    return {
+      ...existing,
+      meta: {
+        padsUsed: existing.meta?.padsUsed ?? null,
+        comments: existing.meta?.comments ?? '',
+        reportExportedAt: existing.meta?.reportExportedAt ?? null,
+      },
+    }
+  }
   const fresh: DayRecord = {
     dateKey,
     entries: [],
-    meta: { padsUsed: null, comments: '' },
+    meta: { padsUsed: null, comments: '', reportExportedAt: null },
   }
   await db.setItem(key, fresh)
   return fresh
@@ -48,5 +57,22 @@ export async function updateMeta(meta: Partial<DailyMeta>, dateKey = todayKey())
   day.meta = { ...day.meta, ...meta }
   await saveDay(day)
   return day
+}
+
+/** Past dates that already have stored data (no new empty days created). */
+export async function listPastDaysNeedingReportExport(): Promise<string[]> {
+  const keys = await db.keys()
+  const today = todayKey()
+  const out: string[] = []
+  for (const key of keys) {
+    if (typeof key !== 'string' || !key.startsWith('day:')) continue
+    const dateKey = key.slice('day:'.length)
+    if (dateKey >= today) continue
+    const day = await db.getItem<DayRecord>(key)
+    if (!day?.entries?.length) continue
+    if (day.meta?.reportExportedAt) continue
+    out.push(dateKey)
+  }
+  return out.sort().reverse()
 }
 
