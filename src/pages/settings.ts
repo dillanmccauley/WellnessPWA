@@ -4,6 +4,11 @@ import {
   blockingMessageBeforeNotifyRequest,
   messageForPermission,
 } from '../notify/permission'
+import {
+  subscribeToPush,
+  unsubscribeFromPush,
+  isPushSubscribed,
+} from '../notify/subscription'
 
 export function renderSettingsPage(): { html: string; bind: () => void } {
   const html = `
@@ -37,8 +42,10 @@ export function renderSettingsPage(): { html: string; bind: () => void } {
         <button class="btn btn-primary" type="button" id="btn-notify">Allow notifications</button>
         <button class="btn" type="button" id="btn-test-notify">Dev: Send notification now</button>
         <div class="hint" id="notify-hint">
-          On iPhone (iOS 16.4+): add to Home Screen, then open only from that icon — not from Safari. The site must use https (not a plain http dev URL). Reminders work best while the app is open.
+          On iPhone (iOS 16.4+): add to Home Screen, then open only from that icon — not from Safari.
+          The site must use https. Once allowed, server push delivers reminders even when the app is closed.
         </div>
+        <div class="hint" id="push-status"></div>
 
         <div class="divider"></div>
 
@@ -62,7 +69,17 @@ export function renderSettingsPage(): { html: string; bind: () => void } {
   const bind = () => {
     const form = document.getElementById('settings-form') as HTMLFormElement | null
     const status = document.getElementById('settings-status')!
+    const pushStatusEl = document.getElementById('push-status')!
     const textValue = document.getElementById('text-size-value')!
+
+    async function refreshPushStatus() {
+      const subscribed = await isPushSubscribed().catch(() => false)
+      pushStatusEl.textContent = subscribed
+        ? 'Server push active — notifications will arrive even when the app is closed.'
+        : Notification.permission === 'granted'
+          ? 'Notifications allowed (local only — server push not active).'
+          : ''
+    }
 
     loadSettings().then((s) => {
       ;(form?.elements.namedItem('fullName') as HTMLInputElement | null)!.value = s.fullName
@@ -72,6 +89,8 @@ export function renderSettingsPage(): { html: string; bind: () => void } {
       if (slider) slider.value = String(s.textSizeScale)
       textValue.textContent = `${s.textSizeScale}×`
     })
+
+    refreshPushStatus().catch(() => {})
 
     const slider = form?.elements.namedItem('textSizeScale') as HTMLInputElement | null
     slider?.addEventListener('input', async () => {
@@ -88,8 +107,21 @@ export function renderSettingsPage(): { html: string; bind: () => void } {
         return
       }
       const perm = await Notification.requestPermission()
-      status.textContent = messageForPermission(perm)
-      setTimeout(() => (status.textContent = ''), perm === 'granted' ? 2500 : 8000)
+      if (perm === 'granted') {
+        const s = await loadSettings()
+        if (s.remindersEnabled) {
+          const ok = await subscribeToPush(s.reminderMinutes)
+          status.textContent = ok
+            ? 'Notifications allowed — server push active.'
+            : 'Notifications allowed (server unavailable; reminders work while app is open).'
+        } else {
+          status.textContent = 'Notifications allowed.'
+        }
+        refreshPushStatus().catch(() => {})
+      } else {
+        status.textContent = messageForPermission(perm)
+      }
+      setTimeout(() => (status.textContent = ''), perm === 'granted' ? 4000 : 8000)
     })
 
     document.getElementById('btn-test-notify')?.addEventListener('click', async () => {
@@ -111,11 +143,19 @@ export function renderSettingsPage(): { html: string; bind: () => void } {
     form?.addEventListener('submit', async (e) => {
       e.preventDefault()
       const fd = new FormData(form)
+      const remindersEnabled = fd.get('remindersEnabled') === 'on'
+      const reminderMinutes = Number(String(fd.get('reminderMinutes') || '45'))
       await saveSettings({
         fullName: String(fd.get('fullName') || ''),
-        remindersEnabled: fd.get('remindersEnabled') === 'on',
-        reminderMinutes: Number(String(fd.get('reminderMinutes') || '45')),
+        remindersEnabled,
+        reminderMinutes,
       })
+      if (remindersEnabled && Notification.permission === 'granted') {
+        await subscribeToPush(reminderMinutes).catch(() => {})
+      } else if (!remindersEnabled) {
+        await unsubscribeFromPush().catch(() => {})
+      }
+      refreshPushStatus().catch(() => {})
       status.textContent = 'Saved.'
       setTimeout(() => (status.textContent = ''), 1500)
     })
@@ -123,4 +163,3 @@ export function renderSettingsPage(): { html: string; bind: () => void } {
 
   return { html, bind }
 }
-

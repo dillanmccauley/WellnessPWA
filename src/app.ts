@@ -5,12 +5,21 @@ import { renderReportPage } from './pages/report'
 import { renderSettingsPage } from './pages/settings'
 import { loadSettings, onSettingsChange, type Settings } from './store/settings'
 import { startReminderLoop, stopReminderLoop, checkMissedReminders } from './notify/reminders'
+import { subscribeToPush, unsubscribeFromPush } from './notify/subscription'
 import { getAppStatus, onAppStatusChange } from './pwa'
 import { runEndOfDayReportAutosave } from './store/reportAutosave'
 
 type Page = {
   html: string
   bind?: () => void
+}
+
+function syncPush(s: Settings): void {
+  if (s.remindersEnabled && Notification.permission === 'granted') {
+    subscribeToPush(s.reminderMinutes).catch(() => {})
+  } else if (!s.remindersEnabled) {
+    unsubscribeFromPush().catch(() => {})
+  }
 }
 
 export function mountApp(root: HTMLElement) {
@@ -56,6 +65,7 @@ export function mountApp(root: HTMLElement) {
     state.settings = s
     applySettingsToDom(s)
     if (s.remindersEnabled) startReminderLoop()
+    syncPush(s)
     checkMissedReminders().catch(() => {})
     runEndOfDayReportAutosave().catch(() => {})
     reRender()
@@ -73,6 +83,7 @@ export function mountApp(root: HTMLElement) {
     applySettingsToDom(s)
     if (s.remindersEnabled) startReminderLoop()
     else stopReminderLoop()
+    syncPush(s)
     reRender()
   })
 
@@ -82,4 +93,3 @@ export function mountApp(root: HTMLElement) {
 
   startRouter(reRender)
 }
-
